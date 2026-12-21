@@ -1,0 +1,3 @@
+# Pakistan revenue hypothesis
+
+[YouTube lists Pakistan](https://support.google.com/youtube/answer/7101720?hl=en). [Channel originality rules](https://support.google.com/youtube/answer/1311392) make interchangeable stock edits risky. [Facebook prioritizes original work](https://about.fb.com/news/2026/03/rewarding-original-creators-on-facebook/). Film specific actions that resolve original short stories. Keep source footage and editorial records. Budget zero platform revenue until eligibility and actual payouts are confirmed. Facebook, Instagram and TikTok account eligibility remains unknown. Test demand for a reflection journal with a free sample and measure voluntary signups before investing. No conversion evidence yet.

@@ -1,5 +1,5 @@
 """Production primitives: safe-zone typography, ten styles, CPU rendering and technical QA."""
-import json, math, re, subprocess, tempfile
+import os, json, math, re, subprocess, tempfile
 from functools import lru_cache
 from creative import plan, stable_fraction
 from pathlib import Path
@@ -19,6 +19,10 @@ STYLES = {
 }
 FONT_DIR = Path('/usr/share/fonts/truetype/dejavu')
 FONTS = {'regular':'DejaVuSans.ttf','bold':'DejaVuSans-Bold.ttf','serif':'DejaVuSerif.ttf'}
+
+if os.name == 'nt':
+    FONT_DIR = Path(os.environ['WINDIR']) / 'Fonts'
+    FONTS = {'regular':'arial.ttf','bold':'arialbd.ttf','serif':'georgia.ttf'}
 
 def overlay(quote, style, output, brand='', contrast=0):
     _,_,color,position,initial,face=STYLES[style]

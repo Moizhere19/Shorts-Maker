@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from pipeline import connect, enqueue
 from dashboard import create_server
 from production import adaptive_grade
-from review import CRITERIA, submit, valid_approval
+from review import digest, CRITERIA, submit, valid_approval
 
 class ReleaseTests(unittest.TestCase):
     def test_grade(self):
@@ -29,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
             # These fake byte fixtures test the review state machine, not media QA.
             for ident in ids:
                 (root/(ident+'.mp4')).write_bytes(b'synthetic fixture only')
-                with db: db.execute("UPDATE jobs SET state='review',metadata=? WHERE id=?",(json.dumps({'qa':{'decode':'passed'}}),ident))
+                with db: db.execute("UPDATE jobs SET state='review',metadata=? WHERE id=?",(json.dumps({'qa':{'decode':'passed','sha256':digest(root/(ident+'.mp4'))}}),ident))
             scores=dict.fromkeys(CRITERIA,2); bad=dict(scores,rights=1)
             with self.assertRaises(ValueError): submit(db,root,ids[0],bad)
             self.assertFalse(submit(db,root,ids[0],bad,'Music license unclear'))
@@ -38,6 +38,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(valid_approval(db,root,ids[1]))
             (root/(ids[1]+'.mp4')).write_bytes(b'changed')
             self.assertFalse(valid_approval(db,root,ids[1]))
+            candidate=root/(ids[2]+'.mp4')
+            original=candidate.read_bytes()
+            candidate.write_bytes(b'replaced')
+            with self.assertRaisesRegex(ValueError,'fingerprint'):
+                submit(db,root,ids[2],scores)
+            candidate.write_bytes(original)
             server=create_server(root,0,'very-long-test-password')
             thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
             try:
@@ -46,7 +52,8 @@ class ReleaseTests(unittest.TestCase):
                 def request(path='/',data=None,headers=headers):
                     try:
                         with urlopen(Request(url+path,data=data,headers=headers),timeout=3) as r: return r.status,r.read()
-                    except HTTPError as e: return e.code,e.read()
+                    except HTTPError as e:
+                        with e: return e.code,e.read()
                 self.assertEqual(request(headers={})[0],401)
                 status,page=request(); self.assertEqual(status,200); self.assertIn(b'Submit creative review',page)
                 token=re.search(b'name="csrf" value="([^"]+)"',page)[1].decode()

@@ -36,9 +36,12 @@ def submit(db,root,ident,scores,notes=''):
         if not row or row[0]!='review' or not file.is_file(): raise ValueError('Reviewable video not found')
         meta=json.loads(row[1] or '{}')
         if meta.get('qa',{}).get('decode')!='passed': raise ValueError('Technical QA incomplete')
+        fingerprint=digest(file)
+        if meta['qa'].get('sha256') != fingerprint:
+            raise ValueError('Missing or stale QA fingerprint. Reverify the export.')
         passed=min(scores.values())>=1 and sum(scores.values())>=12 and scores['rights']==2 and scores['originality']==2
         if not passed and not notes.strip(): raise ValueError('Add a reason for rejection')
-        db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?)',(ident,digest(file),json.dumps(scores),notes.strip(),int(passed),time.time()))
+        db.execute('INSERT OR REPLACE INTO reviews VALUES(?,?,?,?,?,?)',(ident,fingerprint,json.dumps(scores),notes.strip(),int(passed),time.time()))
         db.execute("UPDATE jobs SET state=? WHERE id=?",('approved' if passed else 'rejected',ident))
     return passed
 

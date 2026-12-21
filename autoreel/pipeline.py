@@ -1,6 +1,7 @@
 """Persistent local generation queue. Never publishes automatically."""
-import argparse, datetime, difflib, fcntl, hashlib, json, re, shutil, sqlite3, subprocess, tempfile, time
+import argparse, datetime, difflib, os, hashlib, json, re, shutil, sqlite3, subprocess, tempfile, time
 from pathlib import Path
+from review import digest
 from production import STYLES, render, verify, source_info
 from creative import THEMES, plan, select_asset
 
@@ -37,7 +38,7 @@ def enqueue(db,quotes,count,duration=None,daily=None):
 
 def assets(manifest,kind):
     result=[]
-    for item in json.loads(manifest.read_text()).get(kind,[]):
+    for item in json.loads(manifest.read_text(encoding='utf-8')).get(kind,[]):
         if item.get('approved') is not True or not all(item.get(k) for k in ('file','source','license')): continue
         path=(manifest.parent/item['file']).resolve()
         if path.is_file(): result.append((path,item))
@@ -56,14 +57,20 @@ def eligible(items,duration,kind):
 def run(root,manifest,limit=3,brand='',remote=False):
     root=root.resolve(); root.mkdir(parents=True,exist_ok=True)
     with (root/'worker.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         db=connect(root)
         with db:
             db.execute("UPDATE jobs SET state=CASE WHEN attempts>=3 THEN 'failed' ELSE 'queued' END,error='Interrupted worker recovered' WHERE state='rendering'")
         music=assets(manifest,'music'); videos=assets(manifest,'videos')
         if not music or (not remote and not videos): raise ValueError('Configure approved media before running the worker')
         if remote:
-            import os
+
             if not os.environ.get('PEXELS_API_KEY'): raise ValueError('PEXELS_API_KEY missing')
         history=[json.loads(r[0]) for r in db.execute('SELECT metadata FROM jobs WHERE metadata IS NOT NULL ORDER BY created,id')]
         for _ in range(limit):
@@ -80,7 +87,7 @@ def run(root,manifest,limit=3,brand='',remote=False):
                     brief=plan(job['quote'],job['duration'],next((theme for theme,item in THEMES.items() if item[1]==job['style']),None))
                     audio,am=select_asset(eligible(music,brief['duration'],'audio'),brief,[m['music']['source'] for m in history],'music')
                     if remote:
-                        import os
+
                         from batch import pexels
                         key=os.environ.get('PEXELS_API_KEY')
                         if not key: raise ValueError('PEXELS_API_KEY missing')
@@ -90,6 +97,7 @@ def run(root,manifest,limit=3,brand='',remote=False):
                     layout=render(video,audio,job['quote'],brief['style'],temp,brief['duration'],brand,brief,
                                   float(vm['start_seconds']) if 'start_seconds' in vm else None,float(am.get('start_seconds',0)))
                     qa=verify(temp,brief['duration'])
+                    qa['sha256']=digest(temp)
                     credit=f"Footage: {vm.get('creator') or vm['source']} — {vm['source']}\nMusic: {am.get('credit') or am['source']}"
                     if remote: credit+='\nProvided by Pexels: https://www.pexels.com/'
                     meta={'video':vm,'music':am,'layout':layout,'qa':qa,'creative':brief,'captions':{'instagram':job['quote']+'\n#DeepThoughts #LifeLessons\n'+credit,'facebook':job['quote']+'\n'+credit,'youtube':job['quote']+'\n#Shorts\n'+credit}}
@@ -109,7 +117,7 @@ def main():
     sub.add_parser('list'); sub.add_parser('pause'); sub.add_parser('resume')
     sub.add_parser('reject').add_argument('id')
     a=p.parse_args(); db=connect(a.root)
-    if a.cmd=='enqueue': print(json.dumps(enqueue(db,a.quotes.read_text().splitlines(),a.count,a.duration,datetime.date.today().isoformat() if a.daily else None)))
+    if a.cmd=='enqueue': print(json.dumps(enqueue(db,a.quotes.read_text(encoding='utf-8').splitlines(),a.count,a.duration,datetime.date.today().isoformat() if a.daily else None)))
     elif a.cmd=='run': db.close(); run(a.root,a.media,a.limit,a.brand,a.pexels); return
     elif a.cmd=='list': print(json.dumps([dict(r) for r in db.execute('SELECT id,quote,style,state,attempts,error FROM jobs ORDER BY created DESC')],indent=2))
     elif a.cmd in ('pause','resume'):
