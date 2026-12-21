@@ -24,7 +24,7 @@ def main():
     p.add_argument('--quotes',required=True,type=Path)
     p.add_argument('--media',required=True,type=Path)
     p.add_argument('--count',default=3,type=int,choices=range(1,11))
-    p.add_argument('--duration',default=12,type=int,choices=range(5,31))
+    p.add_argument('--duration',default=None,type=int,choices=range(5,31))
     p.add_argument('--pexels',action='store_true')
     p.add_argument('--brand',default='')
     a=p.parse_args(); day=datetime.datetime.now(ZoneInfo('Asia/Karachi')).date().isoformat()
