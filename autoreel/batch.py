@@ -30,28 +30,38 @@ def licensed_local(manifest, kind):
             result.append((file, item))
     return result
 
-def pexels(key, directory, used):
-    query = random.choice(QUERIES)
-    url = "https://api.pexels.com/v1/videos/search?" + urlencode({"query":query,"orientation":"portrait","size":"medium","per_page":15})
+def pexels(key, directory, used, query=None, min_duration=0):
+    query = query or random.choice(QUERIES)
+    url = "https://api.pexels.com/v1/videos/search?" + urlencode({"query":query,"orientation":"portrait","size":"medium","per_page":30})
     with urlopen(Request(url, headers={"Authorization":key}), timeout=30) as response:
         data = json.load(response)
-    candidates = [v for v in data.get("videos",[]) if str(v["id"]) not in used]
-    random.shuffle(candidates)
+    candidates = [v for v in data.get("videos",[]) if str(v["id"]) not in used and v.get("duration",0)>=min_duration]
+    # Retain provider relevance order; do not shuffle unrelated results to the top.
     for v in candidates:
         files = [f for f in v.get("video_files",[]) if f.get("file_type")=="video/mp4" and (f.get("width") or 0)>=720 and (f.get("height") or 0)>(f.get("width") or 0)]
         if not files: continue
-        f = min(files,key=lambda x:abs(x["width"]-1080))
+        f = min(files,key=lambda x:(abs(x["width"]-1080), abs((x.get("fps") or 30)-30)))
         link = f["link"]
-        if urlparse(link).scheme != "https": continue
+        host=urlparse(link).hostname or ""
+        if urlparse(link).scheme != "https" or not (host=="pexels.com" or host.endswith(".pexels.com")): continue
         path = directory / "footage.mp4"
-        with urlopen(link, timeout=45) as r, path.open("wb") as out:
-            remaining = MAX_DOWNLOAD
-            while True:
-                chunk = r.read(min(1024*1024,remaining+1))
-                if not chunk: break
-                remaining -= len(chunk)
-                if remaining < 0: raise ValueError("Pexels download exceeds 80 MiB")
-                out.write(chunk)
+        try:
+            with urlopen(link, timeout=45) as r, path.open("wb") as out:
+                final_host=urlparse(r.geturl()).hostname or ""
+                if not (final_host=="pexels.com" or final_host.endswith(".pexels.com")): raise ValueError("Unexpected media host")
+                if int(r.headers.get("Content-Length") or 0)>MAX_DOWNLOAD: raise ValueError("Pexels download exceeds 80 MiB")
+                remaining = MAX_DOWNLOAD
+                while True:
+                    chunk = r.read(min(1024*1024,remaining+1))
+                    if not chunk: break
+                    remaining -= len(chunk)
+                    if remaining < 0: raise ValueError("Pexels download exceeds 80 MiB")
+                    out.write(chunk)
+            from production import source_info
+            if source_info(path,"video")+.04<min_duration: raise ValueError("Downloaded clip is too short")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            path.unlink(missing_ok=True)
+            continue
         return path, {"id":str(v["id"]),"source":v["url"],"creator":v.get("user",{}).get("name"),"license":"https://www.pexels.com/license/","provider":"https://www.pexels.com/"}
     raise RuntimeError("No unused suitable Pexels video found; try a local library or rerun.")
 
