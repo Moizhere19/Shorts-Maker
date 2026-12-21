@@ -3,7 +3,7 @@ import json, math, re, subprocess, tempfile
 from functools import lru_cache
 from creative import plan, stable_fraction
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 STYLES = {
     'midnight': ('-0.16','0.70','#FFFFFF',0.47,76,'bold'),
@@ -20,7 +20,7 @@ STYLES = {
 FONT_DIR = Path('/usr/share/fonts/truetype/dejavu')
 FONTS = {'regular':'DejaVuSans.ttf','bold':'DejaVuSans-Bold.ttf','serif':'DejaVuSerif.ttf'}
 
-def overlay(quote, style, output, brand=''):
+def overlay(quote, style, output, brand='', contrast=0):
     _,_,color,position,initial,face=STYLES[style]
     initial=min(initial,66)
     img=Image.new('RGBA',(1080,1920)); draw=ImageDraw.Draw(img)
@@ -39,6 +39,12 @@ def overlay(quote, style, output, brand=''):
         if w<=720 and h<=550: break
     else: raise ValueError('Quote cannot fit safe zone')
     x=(130 if style in ('minimal','ambition') else 490-w/2)-box[0]; y=min(max(1920*position-h/2,300),(1140 if brand else 1220)-h)-box[1]
+    if contrast:
+        # A soft local gradient preserves the shot better than a dark full-screen filter.
+        shade=Image.new('L',img.size); mask=ImageDraw.Draw(shade)
+        mask.rounded_rectangle((int(x+box[0]-35),int(y+box[1]-25),int(x+box[2]+35),int(y+box[3]+25)),radius=36,fill=contrast)
+        shade=shade.filter(ImageFilter.GaussianBlur(45)); img.putalpha(shade)
+        draw=ImageDraw.Draw(img)
     draw.multiline_text((x+3,y+4),text,font=font,fill=(0,0,0,190),spacing=18,stroke_width=4,align='center')
     draw.multiline_text((x,y),text,font=font,fill=color,spacing=18,stroke_width=2,stroke_fill=(0,0,0,175),align='center')
     if brand:
@@ -46,7 +52,7 @@ def overlay(quote, style, output, brand=''):
         if draw.textlength(brand,font=small)>720: raise ValueError('Brand too long')
         draw.text((490,1190),brand,anchor='mm',font=small,fill=(255,255,255,210),stroke_width=1,stroke_fill='black')
     img.save(output)
-    return {'font_size':size,'text_width':w,'text_height':h,'style':style}
+    return {'font_size':size,'text_width':w,'text_height':h,'style':style,'local_contrast':contrast}
 
 def source_info(path,kind):
     path=Path(path).resolve(); stat=path.stat()
@@ -68,6 +74,23 @@ def _probe(path,kind,mtime_ns,bytes_size):
         if min(w,h*9/16)<540: raise ValueError('Footage too low resolution after vertical crop')
     return length
 
+def adaptive_grade(video,start,duration,style):
+    """Sample actual cropped footage; avoid crushing already-dark footage."""
+    base,sat,*_=STYLES[style]
+    crop="crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2',scale=90:160,format=gray"
+    means=[]; highlights=[]
+    for fraction in (.15,.5,.85):
+        raw=subprocess.check_output(['ffmpeg','-v','error','-threads','1','-ss',str(start+duration*fraction),'-i',str(video),'-frames:v','1','-vf',crop,'-f','rawvideo','-pix_fmt','gray','-'],timeout=20)
+        if len(raw)!=90*160: continue
+        # Conservative central text region; coarse luminance, not saliency tracking.
+        region=sorted(raw[y*90+x] for y in range(25,102) for x in range(8,78))
+        means.append(sum(region)/len(region)); highlights.append(region[int(.9*(len(region)-1))])
+    if not means: return base,sat,0,{'sampled_frames':0}
+    median=sorted(means)[len(means)//2]; bright=max(highlights)
+    grade=max(float(base),-.035) if median<65 else max(float(base),-.07) if median<100 else float(base)
+    contrast=0 if bright<155 else 90 if bright<210 else 145
+    return str(grade),sat,contrast,{'sampled_frames':len(means),'median_luma':round(median,1),'peak_region_luma':bright,'local_contrast':contrast}
+
 def render(video,music,quote,style,output,duration=12,brand='',brief=None,clip_start=None,music_start=0):
     output=Path(output).resolve()
     if output.exists(): raise FileExistsError(output)
@@ -79,9 +102,9 @@ def render(video,music,quote,style,output,duration=12,brand='',brief=None,clip_s
     if not 0<=clip_start<=max(0,vl-duration)+.04 or not 0<=music_start<=max(0,al-duration)+.04: raise ValueError('Source offset out of range')
     with tempfile.TemporaryDirectory() as d:
         args=[]; layouts=[]
+        brightness,sat,contrast,visual=adaptive_grade(video,clip_start,duration,style)
         for i,part in enumerate(brief['parts']):
-            png=Path(d)/f'text{i}.png'; layouts.append(overlay(part,style,png,brand)); args+=['-i',str(png)]
-        brightness,sat,*_=STYLES[style]
+            png=Path(d)/f'text{i}.png'; layouts.append(overlay(part,style,png,brand,contrast)); args+=['-i',str(png)]
         graph=("[0:v]crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2',scale=1080:1920,setsar=1,fps=30,"+f'eq=brightness={brightness}:saturation={sat}[bg];')
         if len(layouts)==2:
             t=brief['reveal']; graph+=f"[bg][2:v]overlay=0:0:eof_action=repeat:enable='lt(t,{t})'[first];[first][3:v]overlay=0:0:eof_action=repeat:enable='gte(t,{t})'[v]"
@@ -92,7 +115,7 @@ def render(video,music,quote,style,output,duration=12,brand='',brief=None,clip_s
             '-af',f'loudnorm=I=-18:TP=-2:LRA=7,afade=t=in:d=0.15,afade=t=out:st={duration-.35}:d=0.35',
             '-t',str(duration),'-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p',
             '-c:a','aac','-ac','2','-ar','48000','-b:a','128k','-movflags','+faststart',str(output)],check=True,timeout=600)
-    return {'layouts':layouts,'style':style,'format':brief['format'],'reveal':brief['reveal'],'clip_start':clip_start,'music_start':music_start}
+    return {'layouts':layouts,'style':style,'format':brief['format'],'reveal':brief['reveal'],'clip_start':clip_start,'music_start':music_start,'visual_analysis':visual}
 
 def verify(path,duration):
     data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(path)],timeout=30))
