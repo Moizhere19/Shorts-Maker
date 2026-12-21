@@ -11,13 +11,19 @@ GENERIC = ('never give up','trust the process','let your results speak','everyth
 
 def words(text): return re.findall(r"[a-z]+(?:['’][a-z]+)?",text.casefold())
 
-def plan(quote, duration=None):
+def plan(quote, duration=None, theme=None):
+    # Optional editorial tag, e.g. relationships|A specific lived-in observation.
+    if '|' in quote:
+        prefix,tail=quote.split('|',1)
+        if prefix.strip() in THEMES: theme=prefix.strip(); quote=tail
     q=' '.join(quote.split()); tokens=words(q); n=len(tokens)
     if not 6<=n<=28 or len(q)>180: raise ValueError('Editorial limit: 6–28 words, at most 180 characters')
     if any(phrase in q.casefold() for phrase in GENERIC): raise ValueError('Generic motivational cliché')
     if len(set(tokens))/n<.45: raise ValueError('Too much repeated wording')
-    theme=max(THEMES,key=lambda k:len(set(tokens)&set(THEMES[k][0])))
-    if not set(tokens)&set(THEMES[theme][0]): theme='reflection'
+    if theme is not None and theme not in THEMES: raise ValueError('Unknown editorial theme')
+    if theme is None:
+        theme=max(THEMES,key=lambda k:len(set(tokens)&set(THEMES[k][0])))
+        if not set(tokens)&set(THEMES[theme][0]): theme='reflection'
     _,style,query,tags=THEMES[theme]
     pieces=re.split(r'(?<=[.!?])\s+',q,maxsplit=1)
     two=len(pieces)==2 and all(4<=len(words(x))<=16 for x in pieces) and n>=14
