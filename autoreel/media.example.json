@@ -1,0 +1,19 @@
+{
+  "videos": [
+    {
+      "file": "media/footage.mp4",
+      "source": "Replace with actual source URL",
+      "license": "Replace with verified license",
+      "approved": false
+    }
+  ],
+  "music": [
+    {
+      "file": "media/music.mp3",
+      "source": "Replace with actual track source",
+      "license": "Replace with verified commercial and platform usage terms",
+      "credit": "Replace with required creator credit",
+      "approved": false
+    }
+  ]
+}
