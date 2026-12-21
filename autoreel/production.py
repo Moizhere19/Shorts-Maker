@@ -1,5 +1,5 @@
 """Production primitives: safe-zone typography, ten styles, CPU rendering and technical QA."""
-import json, subprocess, tempfile
+import json, re, subprocess, tempfile
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -35,7 +35,7 @@ def overlay(quote, style, output, brand=''):
         w,h=box[2]-box[0],box[3]-box[1]
         if w<=760 and h<=620: break
     else: raise ValueError('Quote cannot fit safe zone')
-    x=500-w/2-box[0]; y=min(max(1920*position-h/2,320),1400-h)-box[1]
+    x=500-w/2-box[0]; y=min(max(1920*position-h/2,320),(1300 if brand else 1400)-h)-box[1]
     draw.multiline_text((x+3,y+4),text,font=font,fill=(0,0,0,190),spacing=18,stroke_width=4,align='center')
     draw.multiline_text((x,y),text,font=font,fill=color,spacing=18,stroke_width=2,stroke_fill=(0,0,0,175),align='center')
     if brand:
@@ -69,5 +69,9 @@ def verify(path,duration):
     actual=float(data['format']['duration'])
     if (video.get('width'),video.get('height'),video.get('codec_name'),video.get('pix_fmt'))!=(1080,1920,'h264','yuv420p'): raise ValueError('Invalid video format')
     if audio.get('codec_name')!='aac' or abs(actual-duration)>0.3: raise ValueError('Invalid audio or duration')
-    subprocess.run(['ffmpeg','-v','error','-xerror','-threads','2','-i',str(path),'-f','null','-'],check=True,timeout=120)
-    return {'duration':actual,'width':1080,'height':1920,'audio':'aac','decode':'passed','bytes':Path(path).stat().st_size}
+    check=subprocess.run(['ffmpeg','-hide_banner','-nostats','-v','info','-xerror','-threads','2','-filter_threads','1','-i',str(path),'-vf','blackdetect=d=0.5:pix_th=0.08:pic_th=0.98','-af','volumedetect','-f','null','-'],check=True,timeout=120,capture_output=True,text=True)
+    peak=re.search(r'max_volume:\s*(-?[\d.]+|[-+]?inf) dB',check.stderr)
+    if not peak or float(peak.group(1)) < -45: raise ValueError('Missing or nearly silent audio')
+    black=sum(float(t) for t in re.findall(r'black_duration:([\d.]+)',check.stderr))
+    warnings=['Mostly black frames; inspect visually'] if black>=0.8*actual else []
+    return {'duration':actual,'width':1080,'height':1920,'audio':'aac','decode':'passed','peak_db':float(peak.group(1)),'black_seconds':black,'warnings':warnings,'bytes':Path(path).stat().st_size}
