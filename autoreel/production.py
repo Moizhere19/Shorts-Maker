@@ -1,0 +1,73 @@
+"""Production primitives: safe-zone typography, ten styles, CPU rendering and technical QA."""
+import json, subprocess, tempfile
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+STYLES = {
+    'midnight': ('-0.16','0.70','#FFFFFF',0.47,76,'bold'),
+    'luxury': ('-0.13','0.82','#F4D8A2',0.48,72,'serif'),
+    'minimal': ('-0.06','0.90','#FFFFFF',0.43,68,'regular'),
+    'nostalgia': ('-0.10','0.58','#FFE5C7',0.49,70,'serif'),
+    'heartbreak': ('-0.12','0.56','#F9E7E7',0.52,72,'serif'),
+    'ambition': ('-0.12','0.88','#FFFFFF',0.44,82,'bold'),
+    'serenity': ('-0.04','0.77','#F6FFE8',0.45,66,'regular'),
+    'monochrome': ('-0.10','0','#FFFFFF',0.43,74,'bold'),
+    'neon': ('-0.14','1.14','#DDF8FF',0.46,72,'bold'),
+    'deep-thoughts': ('-0.14','0.75','#FFF4E5',0.49,74,'serif'),
+}
+FONT_DIR = Path('/usr/share/fonts/truetype/dejavu')
+FONTS = {'regular':'DejaVuSans.ttf','bold':'DejaVuSans-Bold.ttf','serif':'DejaVuSerif.ttf'}
+
+def overlay(quote, style, output, brand=''):
+    _,_,color,position,initial,face=STYLES[style]
+    img=Image.new('RGBA',(1080,1920)); draw=ImageDraw.Draw(img)
+    for size in range(initial,31,-2):
+        font=ImageFont.truetype(str(FONT_DIR/FONTS[face]),size)
+        lines=[]; line=''
+        for word in quote.split():
+            trial=(line+' '+word).strip()
+            if draw.textlength(trial,font=font)>760 and line:
+                lines.append(line); line=word
+            else: line=trial
+        if line: lines.append(line)
+        text='\n'.join(lines)
+        box=draw.multiline_textbbox((0,0),text,font=font,spacing=18,stroke_width=2,align='center')
+        w,h=box[2]-box[0],box[3]-box[1]
+        if w<=760 and h<=620: break
+    else: raise ValueError('Quote cannot fit safe zone')
+    x=500-w/2-box[0]; y=min(max(1920*position-h/2,320),1400-h)-box[1]
+    draw.multiline_text((x+3,y+4),text,font=font,fill=(0,0,0,190),spacing=18,stroke_width=4,align='center')
+    draw.multiline_text((x,y),text,font=font,fill=color,spacing=18,stroke_width=2,stroke_fill=(0,0,0,175),align='center')
+    if brand:
+        small=ImageFont.truetype(str(FONT_DIR/FONTS['regular']),30)
+        if draw.textlength(brand,font=small)>720: raise ValueError('Brand too long')
+        draw.text((500,1370),brand,anchor='mm',font=small,fill=(255,255,255,210),stroke_width=1,stroke_fill='black')
+    img.save(output)
+    return {'font_size':size,'text_width':w,'text_height':h,'style':style}
+
+def render(video,music,quote,style,output,duration=12,brand=''):
+    output=Path(output).resolve()
+    if output.exists(): raise FileExistsError(output)
+    if not 5<=duration<=30 or not 1<=len(quote.strip())<=180: raise ValueError('Invalid quote or duration')
+    with tempfile.TemporaryDirectory() as d:
+        png=Path(d)/'text.png'; layout=overlay(quote,style,png,brand)
+        brightness,sat,*_=STYLES[style]
+        graph=(f'[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=brightness={brightness}:saturation={sat}[bg];'
+               '[2:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[txt];[bg][txt]overlay=0:0:shortest=1[v]')
+        subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-n','-filter_complex_threads','1',
+            '-stream_loop','-1','-i',str(Path(video).resolve()),'-stream_loop','-1','-i',str(Path(music).resolve()),
+            '-loop','1','-framerate','30','-i',str(png),'-filter_complex',graph,'-map','[v]','-map','1:a:0',
+            '-af',f'loudnorm=I=-18:TP=-2:LRA=7,afade=t=in:d=0.4,afade=t=out:st={duration-1}:d=1',
+            '-t',str(duration),'-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p',
+            '-c:a','aac','-ar','48000','-b:a','128k','-movflags','+faststart',str(output)],check=True,timeout=600)
+    return layout
+
+def verify(path,duration):
+    data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(path)],timeout=30))
+    video=next((s for s in data['streams'] if s['codec_type']=='video'),{})
+    audio=next((s for s in data['streams'] if s['codec_type']=='audio'),{})
+    actual=float(data['format']['duration'])
+    if (video.get('width'),video.get('height'),video.get('codec_name'),video.get('pix_fmt'))!=(1080,1920,'h264','yuv420p'): raise ValueError('Invalid video format')
+    if audio.get('codec_name')!='aac' or abs(actual-duration)>0.3: raise ValueError('Invalid audio or duration')
+    subprocess.run(['ffmpeg','-v','error','-xerror','-threads','2','-i',str(path),'-f','null','-'],check=True,timeout=120)
+    return {'duration':actual,'width':1080,'height':1920,'audio':'aac','decode':'passed','bytes':Path(path).stat().st_size}
