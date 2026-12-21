@@ -1,5 +1,6 @@
 """Production primitives: safe-zone typography, ten styles, CPU rendering and technical QA."""
-import json, re, subprocess, tempfile
+import json, math, re, subprocess, tempfile
+from functools import lru_cache
 from creative import plan, stable_fraction
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -48,12 +49,18 @@ def overlay(quote, style, output, brand=''):
     return {'font_size':size,'text_width':w,'text_height':h,'style':style}
 
 def source_info(path,kind):
+    path=Path(path).resolve(); stat=path.stat()
+    return _probe(str(path),kind,stat.st_mtime_ns,stat.st_size)
+
+@lru_cache(maxsize=256)
+def _probe(path,kind,mtime_ns,bytes_size):
     data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(path)],timeout=30))
     stream=next((s for s in data['streams'] if s['codec_type']==kind),None)
     if not stream: raise ValueError(f'Missing {kind} stream')
     raw=stream.get('duration')
     if not raw or raw=='N/A': raw=data['format'].get('duration')
     length=float(raw)
+    if not math.isfinite(length) or length<=0: raise ValueError('Invalid media duration')
     if kind=='video':
         w,h=stream['width'],stream['height']
         rotation=next((x.get('rotation',0) for x in stream.get('side_data_list',[]) if 'rotation' in x),0)
@@ -93,10 +100,15 @@ def verify(path,duration):
     audio=next((s for s in data['streams'] if s['codec_type']=='audio'),{})
     actual=float(data['format']['duration'])
     if (video.get('width'),video.get('height'),video.get('codec_name'),video.get('pix_fmt'))!=(1080,1920,'h264','yuv420p'): raise ValueError('Invalid video format')
-    if audio.get('codec_name')!='aac' or abs(actual-duration)>0.3: raise ValueError('Invalid audio or duration')
+    if audio.get('codec_name')!='aac' or audio.get('channels')!=2 or audio.get('sample_rate')!='48000' or abs(actual-duration)>0.3: raise ValueError('Invalid audio or duration')
+    if video.get('r_frame_rate')!='30/1': raise ValueError('Unexpected frame rate')
+    for stream in (video,audio):
+        if abs(float(stream.get('duration',actual))-duration)>.3: raise ValueError('Incomplete video or audio stream')
     check=subprocess.run(['ffmpeg','-hide_banner','-nostats','-v','info','-xerror','-threads','2','-filter_threads','1','-i',str(path),'-vf','blackdetect=d=0.5:pix_th=0.08:pic_th=0.98','-af','volumedetect','-f','null','-'],check=True,timeout=120,capture_output=True,text=True)
     peak=re.search(r'max_volume:\s*(-?[\d.]+|[-+]?inf) dB',check.stderr)
-    if not peak or float(peak.group(1)) < -45: raise ValueError('Missing or nearly silent audio')
+    mean=re.search(r'mean_volume:\s*(-?[\d.]+|[-+]?inf) dB',check.stderr)
+    if not peak or not mean or float(peak.group(1)) < -45 or float(mean.group(1)) < -50: raise ValueError('Missing or nearly silent audio')
     black=sum(float(t) for t in re.findall(r'black_duration:([\d.]+)',check.stderr))
     warnings=['Mostly black frames; inspect visually'] if black>=0.8*actual else []
-    return {'duration':actual,'width':1080,'height':1920,'audio':'aac','decode':'passed','peak_db':float(peak.group(1)),'black_seconds':black,'warnings':warnings,'bytes':Path(path).stat().st_size}
+    if float(peak.group(1))>-.3: warnings.append('Audio near clipping; inspect track')
+    return {'duration':actual,'width':1080,'height':1920,'fps':30,'audio':'aac stereo 48kHz','decode':'passed','peak_db':float(peak.group(1)),'mean_db':float(mean.group(1)),'black_seconds':black,'warnings':warnings,'bytes':Path(path).stat().st_size}
