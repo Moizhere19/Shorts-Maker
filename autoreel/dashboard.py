@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from pipeline import connect
+from review import CRITERIA, submit
 
 CSS='''body{background:#101215;color:#ecedf0;font:15px system-ui;margin:0;padding:24px;max-width:1050px;margin:auto}h1{font-size:28px}h2{font-size:18px}small{color:#a6a8b1}article,section{background:#191c21;padding:18px;margin:14px 0;border:1px solid #30343a;border-radius:12px}button,a{color:#ecedf0}button{background:#2d323b;padding:10px 15px;border:1px solid #505663;border-radius:7px;cursor:pointer}video{width:100%;max-width:260px;max-height:380px;background:#000}form{display:inline-block;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{margin:8px}strong{color:#c4d5fa}details{margin:12px 0}'''
 
@@ -57,7 +58,9 @@ def create_server(root,port,password):
                 if j['error']: page+=f'<p>{esc(j["error"])}</p>'
                 if state in ('review','approved','rejected') and (root/(ident+'.mp4')).is_file():
                     page+=f'<p><video controls preload="none" src="/video/{ident}"></video></p><a href="/video/{ident}" download="{ident}.mp4">Download MP4</a>'
-                    if state=='review': page+=self.button('approve','Approve',ident)+self.button('reject','Reject',ident)
+                    if state=='review':
+                        fields=''.join(f'<p><label>{esc(label)} <select name="{key}" required><option value="">Rate…</option><option value="0">0 — Fail</option><option value="1">1 — Improve</option><option value="2">2 — Pass</option></select></label></p>' for key,label in CRITERIA.items())
+                        page+=f'<form method="post" action="/action"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="action" value="review"><input type="hidden" name="id" value="{ident}">{fields}<p><label>Review notes <textarea name="notes" maxlength="1000"></textarea></label></p><button>Submit creative review</button></form>'
                     if j['metadata']:
                         meta=json.loads(j['metadata']); page+='<details><summary>Captions, credits and QA</summary><pre>'+esc(json.dumps(meta,ensure_ascii=False,indent=2))+'</pre></details>'
                 page+='</article>'
@@ -72,11 +75,13 @@ def create_server(root,port,password):
             if not hmac.compare_digest(data.get('csrf',[''])[0],csrf): return self.respond(403)
             db=connect(root)
             try:
-                with db:
-                    if action in ('pause','resume'): db.execute("INSERT OR REPLACE INTO settings VALUES('paused',?)",('1' if action=='pause' else '0',))
-                    elif action in ('approve','reject') and re.fullmatch(r'[a-f0-9]{24}',ident):
-                        if db.execute("UPDATE jobs SET state=? WHERE id=? AND state='review'",('approved' if action=='approve' else 'rejected',ident)).rowcount!=1: return self.respond(409)
-                    else: return self.respond(400)
+                if action=='review':
+                    try: submit(db,root,ident,{k:int(data.get(k,[''])[0]) for k in CRITERIA},data.get('notes',[''])[0])
+                    except ValueError as error: return self.respond(400,str(error).encode())
+                else:
+                    with db:
+                        if action in ('pause','resume'): db.execute("INSERT OR REPLACE INTO settings VALUES('paused',?)",('1' if action=='pause' else '0',))
+                        else: return self.respond(400)
             finally: db.close()
             self.send_response(303); self.send_header('Location','/'); self.send_header('Content-Length','0'); self.end_headers()
     return ThreadingHTTPServer(('127.0.0.1',port),Handler)
