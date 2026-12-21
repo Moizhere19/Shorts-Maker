@@ -2,7 +2,7 @@
 import argparse, datetime, difflib, fcntl, hashlib, json, re, shutil, sqlite3, tempfile, time
 from pathlib import Path
 from production import STYLES, render, verify, source_info
-from creative import plan, select_asset
+from creative import THEMES, plan, select_asset
 
 SCHEMA='''CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, quote TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL, style TEXT NOT NULL, duration INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_run REAL NOT NULL DEFAULT 0, error TEXT, metadata TEXT, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -24,9 +24,9 @@ def enqueue(db,quotes,count,duration=None,daily=None):
         history=[r[0] for r in db.execute('SELECT normalized FROM jobs')]
         added=[]
         for quote in quotes:
-            q=quote.strip(); key=norm(q)
-            try: brief=plan(q,duration)
+            try: brief=plan(quote.strip(),duration)
             except ValueError: continue
+            q=brief['quote']; key=norm(q)
             if any(difflib.SequenceMatcher(None,key,old).ratio()>=.87 for old in history): continue
             ident=hashlib.sha256(key.encode()).hexdigest()[:24]
             db.execute('INSERT INTO jobs(id,quote,normalized,style,duration,created) VALUES(?,?,?,?,?,?)',(ident,q,key,brief['style'],brief['duration'],time.time()))
@@ -78,7 +78,7 @@ def run(root,manifest,limit=3,brand='',remote=False):
             try:
                 with tempfile.TemporaryDirectory(dir=root,prefix='render-') as d:
                     tmp=Path(d); temp=tmp/'reel.mp4'
-                    brief=plan(job['quote'],job['duration'])
+                    brief=plan(job['quote'],job['duration'],next((theme for theme,item in THEMES.items() if item[1]==job['style']),None))
                     audio,am=select_asset(eligible(music,brief['duration'],'audio'),brief,[m['music']['source'] for m in history],'music')
                     if remote:
                         import os
