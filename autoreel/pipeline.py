@@ -107,8 +107,7 @@ def main():
     q=sub.add_parser('enqueue'); q.add_argument('--quotes',required=True,type=Path); q.add_argument('--count',type=int,default=3); q.add_argument('--duration',type=int,default=None); q.add_argument('--daily',action='store_true')
     r=sub.add_parser('run'); r.add_argument('--media',type=Path,required=True); r.add_argument('--limit',type=int,default=3,choices=range(1,11)); r.add_argument('--brand',default=''); r.add_argument('--pexels',action='store_true')
     sub.add_parser('list'); sub.add_parser('pause'); sub.add_parser('resume')
-    for action in ('approve','reject'):
-        sub.add_parser(action).add_argument('id')
+    sub.add_parser('reject').add_argument('id')
     a=p.parse_args(); db=connect(a.root)
     if a.cmd=='enqueue': print(json.dumps(enqueue(db,a.quotes.read_text().splitlines(),a.count,a.duration,datetime.date.today().isoformat() if a.daily else None)))
     elif a.cmd=='run': db.close(); run(a.root,a.media,a.limit,a.brand,a.pexels); return
@@ -117,7 +116,7 @@ def main():
         with db: db.execute("INSERT OR REPLACE INTO settings VALUES('paused',?)",('1' if a.cmd=='pause' else '0',))
     else:
         with db:
-            r=db.execute("UPDATE jobs SET state=? WHERE id=? AND state='review'",('approved' if a.cmd=='approve' else 'rejected',a.id))
+            r=db.execute("UPDATE jobs SET state=? WHERE id=? AND state='review'",('rejected',a.id))
             if r.rowcount!=1: p.error('Job not in review state')
     db.close()
 if __name__=='__main__': main()
