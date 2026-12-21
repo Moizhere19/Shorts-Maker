@@ -1,5 +1,5 @@
 """Persistent local generation queue. Never publishes automatically."""
-import argparse, datetime, difflib, fcntl, hashlib, json, re, shutil, sqlite3, tempfile, time
+import argparse, datetime, difflib, fcntl, hashlib, json, re, shutil, sqlite3, subprocess, tempfile, time
 from pathlib import Path
 from production import STYLES, render, verify, source_info
 from creative import THEMES, plan, select_asset
@@ -50,8 +50,7 @@ def eligible(items,duration,kind):
             length=source_info(path,kind)
             start=float(meta.get('start_seconds',0))
             if 0<=start<=max(0,length-duration)+.04 and length+.04>=duration: approved.append((path,meta))
-        except (ValueError,TypeError,OSError,KeyError,RuntimeError): pass
-        except Exception: pass # invalid media is excluded; FFprobe failures do not crash the worker
+        except (ValueError,TypeError,OSError,KeyError,RuntimeError,subprocess.SubprocessError): pass # invalid media is excluded
     return approved
 
 def run(root,manifest,limit=3,brand='',remote=False):
