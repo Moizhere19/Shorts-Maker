@@ -1,5 +1,6 @@
 """Production primitives: safe-zone typography, ten styles, CPU rendering and technical QA."""
 import json, re, subprocess, tempfile
+from creative import plan, stable_fraction
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,47 +21,71 @@ FONTS = {'regular':'DejaVuSans.ttf','bold':'DejaVuSans-Bold.ttf','serif':'DejaVu
 
 def overlay(quote, style, output, brand=''):
     _,_,color,position,initial,face=STYLES[style]
+    initial=min(initial,66)
     img=Image.new('RGBA',(1080,1920)); draw=ImageDraw.Draw(img)
     for size in range(initial,31,-2):
         font=ImageFont.truetype(str(FONT_DIR/FONTS[face]),size)
         lines=[]; line=''
         for word in quote.split():
             trial=(line+' '+word).strip()
-            if draw.textlength(trial,font=font)>760 and line:
+            if draw.textlength(trial,font=font)>720 and line:
                 lines.append(line); line=word
             else: line=trial
         if line: lines.append(line)
         text='\n'.join(lines)
         box=draw.multiline_textbbox((0,0),text,font=font,spacing=18,stroke_width=2,align='center')
         w,h=box[2]-box[0],box[3]-box[1]
-        if w<=760 and h<=620: break
+        if w<=720 and h<=550: break
     else: raise ValueError('Quote cannot fit safe zone')
-    x=500-w/2-box[0]; y=min(max(1920*position-h/2,320),(1300 if brand else 1400)-h)-box[1]
+    x=(130 if style in ('minimal','ambition') else 490-w/2)-box[0]; y=min(max(1920*position-h/2,300),(1140 if brand else 1220)-h)-box[1]
     draw.multiline_text((x+3,y+4),text,font=font,fill=(0,0,0,190),spacing=18,stroke_width=4,align='center')
     draw.multiline_text((x,y),text,font=font,fill=color,spacing=18,stroke_width=2,stroke_fill=(0,0,0,175),align='center')
     if brand:
         small=ImageFont.truetype(str(FONT_DIR/FONTS['regular']),30)
         if draw.textlength(brand,font=small)>720: raise ValueError('Brand too long')
-        draw.text((500,1370),brand,anchor='mm',font=small,fill=(255,255,255,210),stroke_width=1,stroke_fill='black')
+        draw.text((490,1190),brand,anchor='mm',font=small,fill=(255,255,255,210),stroke_width=1,stroke_fill='black')
     img.save(output)
     return {'font_size':size,'text_width':w,'text_height':h,'style':style}
 
-def render(video,music,quote,style,output,duration=12,brand=''):
+def source_info(path,kind):
+    data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(path)],timeout=30))
+    stream=next((s for s in data['streams'] if s['codec_type']==kind),None)
+    if not stream: raise ValueError(f'Missing {kind} stream')
+    raw=stream.get('duration')
+    if not raw or raw=='N/A': raw=data['format'].get('duration')
+    length=float(raw)
+    if kind=='video':
+        w,h=stream['width'],stream['height']
+        rotation=next((x.get('rotation',0) for x in stream.get('side_data_list',[]) if 'rotation' in x),0)
+        if abs(rotation)%180==90: w,h=h,w
+        if min(w,h*9/16)<540: raise ValueError('Footage too low resolution after vertical crop')
+    return length
+
+def render(video,music,quote,style,output,duration=12,brand='',brief=None,clip_start=None,music_start=0):
     output=Path(output).resolve()
     if output.exists(): raise FileExistsError(output)
-    if not 5<=duration<=30 or not 1<=len(quote.strip())<=180: raise ValueError('Invalid quote or duration')
+    brief=brief or plan(quote,duration)
+    if duration!=brief['duration']: raise ValueError('Duration does not match editorial plan')
+    vl=source_info(video,'video'); al=source_info(music,'audio')
+    if vl+0.04<duration or al+0.04<duration: raise ValueError('Source too short: no abrupt repeated footage or music')
+    if clip_start is None: clip_start=round(max(0,vl-duration)*stable_fraction(quote)*.85,3)
+    if not 0<=clip_start<=max(0,vl-duration)+.04 or not 0<=music_start<=max(0,al-duration)+.04: raise ValueError('Source offset out of range')
     with tempfile.TemporaryDirectory() as d:
-        png=Path(d)/'text.png'; layout=overlay(quote,style,png,brand)
+        args=[]; layouts=[]
+        for i,part in enumerate(brief['parts']):
+            png=Path(d)/f'text{i}.png'; layouts.append(overlay(part,style,png,brand)); args+=['-i',str(png)]
         brightness,sat,*_=STYLES[style]
-        graph=(f'[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=brightness={brightness}:saturation={sat}[bg];'
-               '[2:v]format=rgba,fade=t=in:st=0:d=0.45:alpha=1[txt];[bg][txt]overlay=0:0:shortest=1[v]')
+        graph=("[0:v]crop=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2',scale=1080:1920,setsar=1,fps=30,"+f'eq=brightness={brightness}:saturation={sat}[bg];')
+        if len(layouts)==2:
+            t=brief['reveal']; graph+=f"[bg][2:v]overlay=0:0:eof_action=repeat:enable='lt(t,{t})'[first];[first][3:v]overlay=0:0:eof_action=repeat:enable='gte(t,{t})'[v]"
+        else: graph+='[bg][2:v]overlay=0:0:eof_action=repeat[v]'
         subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-n','-filter_complex_threads','1',
-            '-stream_loop','-1','-i',str(Path(video).resolve()),'-stream_loop','-1','-i',str(Path(music).resolve()),
-            '-loop','1','-framerate','30','-i',str(png),'-filter_complex',graph,'-map','[v]','-map','1:a:0',
-            '-af',f'loudnorm=I=-18:TP=-2:LRA=7,afade=t=in:d=0.4,afade=t=out:st={duration-1}:d=1',
+            '-ss',str(clip_start),'-i',str(Path(video).resolve()),'-ss',str(music_start),'-i',str(Path(music).resolve()),*args,
+            '-filter_complex',graph,'-map','[v]','-map','1:a:0',
+            '-af',f'loudnorm=I=-18:TP=-2:LRA=7,afade=t=in:d=0.15,afade=t=out:st={duration-.35}:d=0.35',
             '-t',str(duration),'-c:v','libx264','-threads','2','-preset','veryfast','-crf','22','-pix_fmt','yuv420p',
-            '-c:a','aac','-ar','48000','-b:a','128k','-movflags','+faststart',str(output)],check=True,timeout=600)
-    return layout
+            '-c:a','aac','-ac','2','-ar','48000','-b:a','128k','-movflags','+faststart',str(output)],check=True,timeout=600)
+    return {'layouts':layouts,'style':style,'format':brief['format'],'reveal':brief['reveal'],'clip_start':clip_start,'music_start':music_start}
 
 def verify(path,duration):
     data=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(path)],timeout=30))
