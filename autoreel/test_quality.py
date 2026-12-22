@@ -20,6 +20,19 @@ class QualityTests(unittest.TestCase):
         for q in Path(__file__).with_name('editorial-quotes.txt').read_text(encoding='utf-8').splitlines():
             plan(q)
 
+    def test_thirty_days(self):
+        lines=Path(__file__).with_name('editorial-quotes.txt').read_text(encoding='utf-8').splitlines()
+        with tempfile.TemporaryDirectory() as folder:
+            db=connect(Path(folder))
+            try:
+                for day in range(30):
+                    self.assertEqual(len(enqueue(db,lines,3,daily=str(day))),3)
+                    self.assertFalse(enqueue(db,lines,3,daily=str(day)))
+                self.assertFalse(enqueue(db,lines,3,daily='30'))
+                self.assertEqual(db.execute('SELECT count(DISTINCT normalized) FROM jobs').fetchone()[0],90)
+            finally:
+                db.close()
+
     def test_mood_selection(self):
         b=plan('relationships|'+QUOTE)
         assets=[(Path('a'),{'source':'wrong','tags':['gym','workout']}),(Path('b'),{'source':'match','tags':['rain','night','person','piano']})]

@@ -18,3 +18,7 @@ Goal: a private, low-cost, CPU-only media production and publishing system for o
 Local generation can run without paid services; automatic stock search needs PEXELS_API_KEY, fresh model generation needs a configured endpoint/model/key or local model, music needs approved files, public uploads/analytics need platform OAuth and applicable approvals. ChatGPT Plus is not an API credit pool. No credentials belong in this public fork. Research, music selection, trends and monetization claims must be validated, not inferred. Default to no publishing.
 ## Implementation policy
 Plan -> implement -> test -> inspect failure modes -> improve -> retest. Prefer small maintainable modules, not unnecessary scope or heavyweight frameworks. Feature status is based on evidence, not version labels. Do not merge to master or deploy onto production without verification. GPL upstream attribution/license must be retained for derivative code.
+
+## Verification update
+
+The integrated renderer, queue and review service now run on ARM64. The first three daily drafts passed technical QA. The 20-reel pilot was a separate experiment. Keep human review required. Highest remaining priorities are continuous phone-level validation, sustainable editorial supply, authenticated platform delivery and measurement. See FEATURE_TRACKER.md.

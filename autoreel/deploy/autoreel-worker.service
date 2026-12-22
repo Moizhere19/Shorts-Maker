@@ -1,0 +1,24 @@
+[Unit]
+Description=AutoReel private sequential production
+ConditionPathExists=/var/lib/autoreel/media.json
+[Service]
+Type=oneshot
+User=autoreel
+WorkingDirectory=/opt/autoreel/app
+Environment=AUTOREEL_COUNT=3
+EnvironmentFile=-/etc/autoreel/worker.env
+ExecStart=/opt/autoreel/env/bin/python -B daily.py --root /var/lib/autoreel/state --quotes /opt/autoreel/app/editorial-quotes.txt --media /var/lib/autoreel/media.json --count ${AUTOREEL_COUNT}
+StateDirectory=autoreel
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+PrivateNetwork=true
+Nice=15
+CPUQuota=55%
+MemoryMax=1500M
+TasksMax=64
+TimeoutStartSec=45min

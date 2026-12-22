@@ -29,3 +29,14 @@ Local mirror checks: all 10 text layouts fit for the test quote; five-second syn
 
 ## Pending review migration
 New jobs record the export SHA-256 after decode. For a trusted older pending export, verify its provenance first, then run python3 recheck.py --root /path/to/private/state JOB_ID. This reruns technical checks only. Inspect again before scoring. Never rebaseline a substituted export. Windows development uses Arial and Georgia, Python UTF-8 mode, Pillow, tzdata and FFmpeg. Keep runtime files outside Git.
+
+## Owner exports
+Run python insights.py STATE_DIRECTORY FILE.csv using this exact header. Leave missing metrics blank. Use a timezone-aware publication timestamp, elapsed whole hours, and completion as a fraction. Only approved jobs can be linked. Duplicate snapshots fail atomically.
+
+    platform,account,post,job,published,hours,currency,views,watch_seconds,average_seconds,completion_rate,likes,comments,shares,saves,followers_gained,revenue
+
+Optional video manifest framing uses zoom (1 to 1.8) and focus_x, focus_y (0 to 1). Inspect every crop. AUTOREEL_MAX_OUTPUT_MIB defaults to 2048. Archive approved files with their history before reaching the limit.
+
+## Installed service
+
+The ARM64 review service was verified on loopback port 9197. Use deploy/autoreel-review.service and deploy/autoreel-worker.timer for this installation. Examples above referring to 9088 are for separate local development only. The active library has 18 approved footage files and four approved music excerpts. Three review jobs succeeded. This release includes 90 lines. The original installation had 30. Check the installed bank before estimating days remaining. The timer cannot replenish it.

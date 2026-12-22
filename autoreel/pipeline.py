@@ -75,6 +75,7 @@ def run(root,manifest,limit=3,brand='',remote=False):
         history=[json.loads(r[0]) for r in db.execute('SELECT metadata FROM jobs WHERE metadata IS NOT NULL ORDER BY created,id')]
         for _ in range(limit):
             if db.execute("SELECT 1 FROM settings WHERE key='paused' AND value='1'").fetchone(): break
+            if sum(f.stat().st_size for f in root.glob("*.mp4")) >= int(os.environ.get("AUTOREEL_MAX_OUTPUT_MIB","2048"))*1024*1024: raise RuntimeError("Output storage cap reached")
             if shutil.disk_usage(root).free<512*1024*1024: raise RuntimeError('Less than 512 MiB free; paused generation')
             with db:
                 job=db.execute("SELECT * FROM jobs WHERE state='queued' AND next_run<=? AND attempts<3 ORDER BY created,id LIMIT 1",(time.time(),)).fetchone()
@@ -87,18 +88,19 @@ def run(root,manifest,limit=3,brand='',remote=False):
                     brief=plan(job['quote'],job['duration'],next((theme for theme,item in THEMES.items() if item[1]==job['style']),None))
                     audio,am=select_asset(eligible(music,brief['duration'],'audio'),brief,[m['music']['source'] for m in history],'music')
                     if remote:
-
                         from batch import pexels
                         key=os.environ.get('PEXELS_API_KEY')
                         if not key: raise ValueError('PEXELS_API_KEY missing')
                         video,vm=pexels(key,tmp,{str(m['video'].get('id')) for m in history},query=brief['query'],min_duration=brief['duration'])
                     else:
                         video,vm=select_asset(eligible(videos,brief['duration'],'video'),brief,[m['video']['source'] for m in history],'video')
+                    brief['framing']=vm.get('framing',{})
                     layout=render(video,audio,job['quote'],brief['style'],temp,brief['duration'],brand,brief,
                                   float(vm['start_seconds']) if 'start_seconds' in vm else None,float(am.get('start_seconds',0)))
                     qa=verify(temp,brief['duration'])
                     qa['sha256']=digest(temp)
                     credit=f"Footage: {vm.get('creator') or vm['source']} — {vm['source']}\nMusic: {am.get('credit') or am['source']}"
+                    credit+=f"\nVideo license: {vm.get('license','see original')}. Trimmed, cropped, graded and captioned.\nAudio license: {am['license']}. Excerpt normalized and faded."
                     if remote: credit+='\nProvided by Pexels: https://www.pexels.com/'
                     meta={'video':vm,'music':am,'layout':layout,'qa':qa,'creative':brief,'captions':{'instagram':job['quote']+'\n#DeepThoughts #LifeLessons\n'+credit,'facebook':job['quote']+'\n'+credit,'youtube':job['quote']+'\n#Shorts\n'+credit}}
                     temp.replace(output)

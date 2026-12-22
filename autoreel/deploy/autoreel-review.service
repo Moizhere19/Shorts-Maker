@@ -1,0 +1,25 @@
+[Unit]
+Description=AutoReel private review
+After=network.target
+[Service]
+User=autoreel
+WorkingDirectory=/opt/autoreel/app
+EnvironmentFile=/etc/autoreel/dashboard.env
+ExecStart=/opt/autoreel/env/bin/python -B dashboard.py --root /var/lib/autoreel/state --port 9197
+Restart=on-failure
+RestartSec=10
+StateDirectory=autoreel
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CPUQuota=15%
+MemoryMax=256M
+[Install]
+WantedBy=multi-user.target

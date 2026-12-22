@@ -1,0 +1,7 @@
+[Unit]
+Description=Karachi daily review drafts
+[Timer]
+OnCalendar=*-*-* 12:00:00 Asia/Karachi
+Persistent=true
+[Install]
+WantedBy=timers.target

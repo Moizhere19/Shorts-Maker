@@ -4,10 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from pipeline import connect
+from insights import summary
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from review import CRITERIA, submit
 
 CSS='''body{background:#101215;color:#ecedf0;font:15px system-ui;margin:0;padding:24px;max-width:1050px;margin:auto}h1{font-size:28px}h2{font-size:18px}small{color:#a6a8b1}article,section{background:#191c21;padding:18px;margin:14px 0;border:1px solid #30343a;border-radius:12px}button,a{color:#ecedf0}button{background:#2d323b;padding:10px 15px;border:1px solid #505663;border-radius:7px;cursor:pointer}video{width:100%;max-width:260px;max-height:380px;background:#000}form{display:inline-block;margin:4px}pre{white-space:pre-wrap;overflow-wrap:anywhere}a{margin:8px}strong{color:#c4d5fa}details{margin:12px 0}'''
 
+CSS += '''body{background:#101716;color:#f2f4ee;max-width:1140px}h1{letter-spacing:-1.5px;font-size:34px}section,article{background:#182220;border-color:#30433e}article{display:flow-root}strong,a,summary{color:#99e1c5}button,select,textarea{background:#22352f;color:#e0f6ed;padding:10px;border:1px solid #4e7166;border-radius:6px}button:hover{background:#376554}summary{cursor:pointer}video{max-height:510px;max-width:286px;border-radius:9px}select{float:right;margin-left:8px}label{display:block;min-height:38px}textarea{width:94%;display:block;margin-top:8px}article form{max-width:560px}nav{display:flex;flex-wrap:wrap;gap:8px}nav a{margin:0;background:#213632;padding:9px 14px;border-radius:20px;text-decoration:none}small{color:#b6c9c0}article h2{font-weight:500;line-height:1.45}details{clear:both}@media(min-width:820px){video{float:left;margin:0 32px 18px 0}}@media(max-width:819px){body{padding:12px}article{padding:14px}video{display:block;margin:auto}form{max-width:100%}}'''
 def esc(x): return html.escape(str(x),quote=True)
 def create_server(root,port,password):
     if len(password)<16: raise ValueError('Dashboard password must have at least 16 characters')
@@ -50,11 +54,22 @@ def create_server(root,port,password):
                 except (BrokenPipeError,ConnectionResetError): pass
                 return
             if path!='/': return self.respond(404)
-            db=connect(root); counts=dict(db.execute('SELECT state,count(*) FROM jobs GROUP BY state').fetchall()); paused=db.execute("SELECT value FROM settings WHERE key='paused'").fetchone(); jobs=db.execute('SELECT * FROM jobs ORDER BY created DESC LIMIT 100').fetchall(); db.close()
+            db=connect(root); counts=dict(db.execute('SELECT state,count(*) FROM jobs GROUP BY state').fetchall()); paused=db.execute("SELECT value FROM settings WHERE key='paused'").fetchone(); insights=summary(db)
+            view=parse_qs(urlsplit(self.path).query).get('state',[''])[0]
+            jobs=db.execute("SELECT * FROM jobs WHERE ?='' OR state=? ORDER BY created DESC LIMIT 100",(view,view)).fetchall()
+            db.close()
             free=shutil.disk_usage(root).free/1024**3
             page=f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AutoReel AI</title><style>{CSS}</style><h1>AutoReel AI</h1><small>Private production dashboard • Latest 100 jobs</small><section><strong>{"Paused" if paused and paused[0]=="1" else "Enabled"}</strong> • {free:.1f} GiB free<br>{esc(" | ".join(f"{k}: {v}" for k,v in counts.items()))}<br>{self.button("pause","Pause generation")}{self.button("resume","Resume generation")}<p><small>Pause stops new jobs, not an active render. Publishing is not connected.</small></p></section>'
+            page+='<nav><a href="/">All drafts</a>'+''.join(f'<a href="/?state={esc(k)}">{esc(k.title())} · {v}</a>' for k,v in counts.items())+'</nav>'
+            page+='<details><summary>Performance by observation window</summary>'
+            if not insights: page+='<p>No account exports imported.</p>'
+            for platform,account,hours,style,total,views,rate in insights:
+                page+=f'<p>{esc(platform)} / {esc(account)} · {hours}h · {esc(style)} · {total} posts · {views if views is not None else "—"} views · {rate if rate is not None else "—"} shares per 1,000 views</p>'
+            page+='</details>'
+            if not jobs: page+='<section>No drafts in this view.</section>'
             for j in jobs:
-                ident=j['id']; state=j['state']; page+=f'<article><h2>{esc(j["quote"])}</h2><small>{esc(state)} • {esc(j["style"])} • attempts {j["attempts"]}</small>'
+                stamp=datetime.fromtimestamp(j['created'],ZoneInfo('Asia/Karachi')).strftime('%d %b %Y · %H:%M PKT')
+                ident=j['id']; state=j['state']; page+=f'<article><h2>{esc(j["quote"])}</h2><small>{esc(state)} • {esc(j["style"])} • {stamp} • {j["duration"]}s • attempts {j["attempts"]}</small>'
                 if j['error']: page+=f'<p>{esc(j["error"])}</p>'
                 if state in ('review','approved','rejected') and (root/(ident+'.mp4')).is_file():
                     page+=f'<p><video controls preload="none" src="/video/{ident}"></video></p><a href="/video/{ident}" download="{ident}.mp4">Download MP4</a>'
